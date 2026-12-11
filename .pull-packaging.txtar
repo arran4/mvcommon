@@ -1,0 +1,19 @@
+-- config.json --
+{
+  "license": "GPL-3.0-only",
+  "targets": {
+    "cask": {},
+    "scoop": {},
+    "arch": {},
+    "nix": {},
+    "winget": {},
+    "chocolatey": {},
+    "ebuild-binary": {
+      "category": "app-misc",
+      "dodoc": [
+        "LICENSE",
+        "readme.md"
+      ]
+    }
+  }
+}

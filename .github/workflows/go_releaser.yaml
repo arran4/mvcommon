@@ -123,4 +123,17 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+      - name: Attach package definitions
+        uses: arran4/pull-packager@v0.0.14
+        with:
+          mode: release
+          tag: ${{ github.ref_name }}
+          upload: 'true'
+      - name: Publish verified draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          test -s candidate/pull-packager-index.json
+          gh release edit "$TAG" --draft=false

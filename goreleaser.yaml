@@ -23,26 +23,12 @@ changelog:
     exclude:
       - '^docs:'
       - '^test:'
-homebrew_casks:
-  - repository:
-      owner: arran4
-      name: homebrew-tap
-      branch: "{{.ProjectName}}-{{.Version}}"
-      token: "{{ .Env.TAP_GITHUB_TOKEN }}" # From Secrets.TAP_GITHUB_TOKEN update ci.yaml too to match
-      pull_request:
-        enabled: true
-        draft: false
-    commit_author:
-      name: goreleaserbot
-      email: bot@goreleaser.com
-    skip_upload: auto
-
 nfpms:
   - vendor: Ubels Software Development
     homepage: https://github.com/arran4/
     maintainer: Arran Ubels <arran@ubels.com.au>
     description: NA
-    license: Private
+    license: GPL-3.0-only
     formats:
       - apk
       - deb
@@ -67,4 +53,5 @@ dockers_v2:
       - linux/arm64
 
 release:
+  draft: true
   prerelease: auto
