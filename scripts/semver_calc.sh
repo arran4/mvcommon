@@ -15,7 +15,7 @@ if [[ "${GH_SHA}" != "${MAIN_SHA}" ]]; then
 fi
 
 # Ensure pinned git-tag-inc is installed so CI and production always use the identical version
-go install github.com/arran4/git-tag-inc/cmd/git-tag-inc@90266586fefee6ffcb9fb02b00543b5959cd6c13
+GOTOOLCHAIN=auto go install github.com/arran4/git-tag-inc/cmd/git-tag-inc@90266586fefee6ffcb9fb02b00543b5959cd6c13
 export PATH="$HOME/go/bin:$PATH"
 
 VALID_TAG_REGEX='^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$'
