@@ -1,0 +1,241 @@
+# Generated using:
+# https://arran4.github.io/blog/post/2026/043-canonical-github-actions-ci-cd-super-reference/
+name: CI/CD
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+  schedule:
+    - cron: '0 19 1 * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [build, monthly-maintenance, release-major, release-minor, release-patch, release-rc, release-test, publish-tag]
+        default: build
+      release_version_override:
+        description: Existing recovery tag only
+        type: string
+        default: ''
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  route:
+    runs-on: ubuntu-latest
+    outputs:
+      prepare: ${{ steps.route.outputs.prepare }}
+      publish: ${{ steps.route.outputs.publish }}
+      snapshot: ${{ steps.route.outputs.snapshot }}
+    steps:
+      - id: route
+        env:
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          prepare=false
+          publish=false
+          snapshot=false
+          if [[ "$GITHUB_EVENT_NAME" == pull_request || "$GITHUB_EVENT_NAME" == schedule ]]; then
+            snapshot=true
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            case "$MODE" in
+              release-major|release-minor|release-patch|release-rc)
+                [[ "$GITHUB_REF" == refs/heads/main ]]
+                prepare=true
+                snapshot=true ;;
+              publish-tag)
+                [[ "$GITHUB_REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]]
+                publish=true ;;
+              release-test|monthly-maintenance) snapshot=true ;;
+              build) ;;
+              *) exit 1 ;;
+            esac
+          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            [[ "$GITHUB_REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]]
+            publish=true
+          fi
+          if [[ "$GITHUB_REF" == refs/tags/*-test* ]]; then
+            publish=false
+            snapshot=true
+          fi
+          echo "prepare=$prepare" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "snapshot=$snapshot" >> "$GITHUB_OUTPUT"
+  verify:
+    needs: route
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Verify module metadata
+        run: |
+          go mod tidy
+          git diff --exit-code -- go.mod go.sum
+      - name: Check formatting
+        run: |
+          files=$(git ls-files -z '*.go' | xargs -0 -r gofmt -l)
+          if [[ -n "$files" ]]; then printf '%s\n' "$files"; exit 1; fi
+      - run: go build ./...
+      - run: go test -race ./...
+      - run: go vet ./...
+      - run: bash scripts/semver_calc_test.sh
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: '~> v2'
+          args: check
+      - uses: goreleaser/goreleaser-action@v7
+        if: needs.route.outputs.snapshot == 'true'
+        with:
+          distribution: goreleaser
+          version: '~> v2'
+          args: release --snapshot --skip=publish --skip=sign --clean
+      - name: Verify historical package candidate
+        if: needs.route.outputs.snapshot == 'true'
+        uses: arran4/pull-packager@v0.0.14
+        with:
+          mode: release
+          tag: v1.0.9
+          output: candidate
+      - name: Check historical package candidate
+        if: needs.route.outputs.snapshot == 'true'
+        run: |
+          set -euo pipefail
+          jq -e '.files | length > 0' candidate/pull-packager-index.json
+          test -s candidate/mvcommon-bin-1.0.9.ebuild
+          grep -F 'LICENSE="GPL-3"' candidate/mvcommon-bin-1.0.9.ebuild
+          test -s candidate/mvcommon-cask.rb
+  prepare-release:
+    needs: [route, verify]
+    if: needs.route.outputs.prepare == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    concurrency:
+      group: mvcommon-release-preparation
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Prepare immutable tag and dispatch publisher
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_MODE: ${{ inputs.mode }}
+          RELEASE_VERSION_OVERRIDE: ${{ inputs.release_version_override }}
+        run: |
+          set -euo pipefail
+          git fetch origin main --tags
+          export ORIGIN_MAIN_SHA="$(git ls-remote origin refs/heads/main | awk '{print $1}')"
+          next_tag="$(./scripts/semver_calc.sh)"
+          [[ "$(git rev-parse "refs/tags/$next_tag^{commit}")" == "$GITHUB_SHA" ]]
+          gh workflow run ci.yml --ref "$next_tag" -f mode=publish-tag
+  publisher:
+    needs: [route, verify]
+    if: needs.route.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    concurrency:
+      group: mvcommon-publish-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse "refs/tags/$TAG^{commit}")" == "$GITHUB_SHA" ]]
+          existing=false
+          if gh release view "$TAG" --json isDraft --jq '.isDraft == false' 2>/dev/null | grep -qx true; then
+            existing=true
+          fi
+          echo "existing=$existing" >> "$GITHUB_OUTPUT"
+          stable=false
+          if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then stable=true; fi
+          echo "stable=$stable" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@v7
+        if: steps.release.outputs.existing != 'true'
+        with:
+          go-version-file: go.mod
+      - uses: docker/setup-qemu-action@v4
+        if: steps.release.outputs.existing != 'true'
+      - uses: docker/setup-buildx-action@v4
+        if: steps.release.outputs.existing != 'true'
+      - uses: docker/login-action@v4
+        if: steps.release.outputs.existing != 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: goreleaser/goreleaser-action@v7
+        if: steps.release.outputs.existing != 'true'
+        with:
+          distribution: goreleaser
+          version: '~> v2'
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Attach stable package definitions
+        if: steps.release.outputs.existing != 'true' && steps.release.outputs.stable == 'true'
+        uses: arran4/pull-packager@v0.0.14
+        with:
+          mode: release
+          tag: ${{ github.ref_name }}
+          upload: 'true'
+      - name: Verify release and publish completed draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          STABLE: ${{ steps.release.outputs.stable }}
+          EXISTING: ${{ steps.release.outputs.existing }}
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          gh release download "$TAG" --pattern '*' --dir "$tmp"
+          (
+            cd "$tmp"
+            sha256sum -c checksums.txt
+            for os in linux darwin windows; do
+              for arch in amd64 arm64; do
+                ext=tar.gz
+                [[ "$os" != windows ]] || ext=zip
+                test -s "mvcommon_${TAG#v}_${os}_${arch}.$ext"
+              done
+            done
+            if [[ "$STABLE" == true ]]; then
+              jq -e --arg tag "$TAG" '.tag == $tag and (.files | length > 0)' pull-packager-index.json
+              jq -r '.files[] | [.sha256, .asset] | @tsv' pull-packager-index.json |
+                while IFS=$'\t' read -r digest asset; do
+                  [[ "$digest" =~ ^[a-f0-9]{64}$ && "$asset" =~ ^[A-Za-z0-9][A-Za-z0-9_.+-]*$ ]]
+                  printf '%s  %s\n' "$digest" "$asset" | sha256sum -c -
+                done
+            fi
+          )
+          [[ "$EXISTING" != true ]] || exit 0
+          if [[ "$STABLE" == true ]]; then
+            gh release edit "$TAG" --draft=false
+          else
+            gh release edit "$TAG" --draft=false --prerelease --latest=false
+          fi
