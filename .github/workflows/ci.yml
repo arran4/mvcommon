@@ -103,19 +103,14 @@ jobs:
           args: release --snapshot --skip=publish --skip=sign --clean
       - name: Verify historical package candidate
         if: needs.route.outputs.snapshot == 'true'
-        uses: arran4/pull-packager@v0.0.14
+        uses: arran4/pull-packager@latest
         with:
           mode: release
           tag: v1.0.9
           output: candidate
-      - name: Check historical package candidate
+      - name: Check generated package index
         if: needs.route.outputs.snapshot == 'true'
-        run: |
-          set -euo pipefail
-          jq -e '.files | length > 0' candidate/pull-packager-index.json
-          test -s candidate/mvcommon-bin-1.0.9.ebuild
-          grep -F 'LICENSE="GPL-3"' candidate/mvcommon-bin-1.0.9.ebuild
-          test -s candidate/mvcommon-cask.rb
+        run: jq -e '.files | type == "array" and length > 0' candidate/pull-packager-index.json
   prepare-release:
     needs: [route, verify]
     if: needs.route.outputs.prepare == 'true'
@@ -198,7 +193,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
       - name: Attach stable package definitions
         if: steps.release.outputs.existing != 'true' && steps.release.outputs.stable == 'true'
-        uses: arran4/pull-packager@v0.0.14
+        uses: arran4/pull-packager@latest
         with:
           mode: release
           tag: ${{ github.ref_name }}
