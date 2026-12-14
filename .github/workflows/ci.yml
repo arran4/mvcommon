@@ -103,8 +103,9 @@ jobs:
           args: release --snapshot --skip=publish --skip=sign --clean
       - name: Verify historical package candidate
         if: needs.route.outputs.snapshot == 'true'
-        uses: arran4/pull-packager@v0.0.14
+        uses: arran4/pull-packager@v0.1.13
         with:
+          version: v0.1.13
           mode: release
           tag: v1.0.9
           output: candidate
@@ -113,6 +114,10 @@ jobs:
         run: |
           set -euo pipefail
           jq -e '.files | length > 0' candidate/pull-packager-index.json
+          grep -F 'SPDX-License-Identifier: MIT' candidate/mvcommon.nix
+          grep -F 'lib.sourceTypes.binaryNativeCode' candidate/mvcommon.nix
+          grep -F 'lib.getLicenseFromSpdxIdOr "GPL-3.0-only"' candidate/mvcommon.nix
+          grep -F 'platforms = builtins.attrNames assets;' candidate/mvcommon.nix
           test -s candidate/mvcommon-bin-1.0.9.ebuild
           grep -F 'LICENSE="GPL-3"' candidate/mvcommon-bin-1.0.9.ebuild
           test -s candidate/mvcommon-cask.rb
@@ -198,8 +203,9 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
       - name: Attach stable package definitions
         if: steps.release.outputs.existing != 'true' && steps.release.outputs.stable == 'true'
-        uses: arran4/pull-packager@v0.0.14
+        uses: arran4/pull-packager@v0.1.13
         with:
+          version: v0.1.13
           mode: release
           tag: ${{ github.ref_name }}
           upload: 'true'
